@@ -2489,7 +2489,15 @@
         answers: {}, // { QuestionID: { answer: ..., isDoubt: bool } }
         currentIndex: 0,
         remainingSeconds: 0,
-        timerInterval: null
+        timerInterval: null,
+        pendingSaves: {},
+        inFlightSaves: {},
+        inFlightPromises: {},
+        answerRevs: {},
+        retryTimer: null,
+        retryDelayMs: 2000,
+        isSubmitting: false,
+        examClosedTriggered: false
       }
     };
 
@@ -2627,22 +2635,29 @@
       return { url, key, bucket: SUPABASE_CONFIG.bucket || 'cbt-assets' };
     }
 
-    async function callSupabaseRpc(action, args = []) {
+    async function callSupabaseRpc(action, args = [], timeoutMs = 0) {
       const cfg = getSupabaseConfig();
-      const resp = await fetch(`${cfg.url}/rest/v1/rpc/cbt_api`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'apikey': cfg.key,
-          'Authorization': `Bearer ${cfg.key}`
-        },
-        body: JSON.stringify({ p_action: action, p_args: args || [] })
-      });
-      if (!resp.ok) {
-        const errTxt = await resp.text();
-        throw new Error(`HTTP ${resp.status}: ${errTxt.substring(0, 200)}`);
+      const controller = (timeoutMs > 0 && typeof AbortController !== 'undefined') ? new AbortController() : null;
+      const timerId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+      try {
+        const resp = await fetch(`${cfg.url}/rest/v1/rpc/cbt_api`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': cfg.key,
+            'Authorization': `Bearer ${cfg.key}`
+          },
+          body: JSON.stringify({ p_action: action, p_args: args || [] }),
+          signal: controller ? controller.signal : undefined
+        });
+        if (!resp.ok) {
+          const errTxt = await resp.text();
+          throw new Error(`HTTP ${resp.status}: ${errTxt.substring(0, 200)}`);
+        }
+        return await resp.json();
+      } finally {
+        if (timerId) clearTimeout(timerId);
       }
-      return await resp.json();
     }
 
     async function uploadBinaryToSupabase(uint8Arr, mimeType = 'image/png', prefix = 'img_') {
@@ -2914,7 +2929,7 @@
       return { success: true, totalRead: questions.length, validCount: questions.filter(q => q.isValid).length, invalidCount: questions.filter(q => !q.isValid).length, questions };
     }
 
-    async function callBackend(funcName, args = [], loadingMsg = 'Memuat data...') {
+    async function callBackend(funcName, args = [], loadingMsg = 'Memuat data...', options = {}) {
       if (loadingMsg) showLoading(loadingMsg);
       try {
         if (funcName === 'generateOfficialWordTemplate') {
@@ -2958,13 +2973,16 @@
           }
         }
 
-        const res = await callSupabaseRpc(funcName, args);
+        const timeoutMs = (options && typeof options.timeoutMs === 'number') ? options.timeoutMs : 0;
+        const res = await callSupabaseRpc(funcName, args, timeoutMs);
         if (loadingMsg) hideLoading();
         return res;
       } catch (err) {
         if (loadingMsg) hideLoading();
         const msg = (err && err.message) ? err.message : String(err);
-        showToast('Error Server Supabase: ' + msg, 'error');
+        if (!options || !options.silentError) {
+          showToast('Error Server Supabase: ' + msg, 'error');
+        }
         throw err;
       }
     }
@@ -3086,6 +3104,15 @@
       if (STATE.examRunner.timerInterval) {
         clearInterval(STATE.examRunner.timerInterval);
       }
+      if (typeof _essaySaveTimer !== 'undefined' && _essaySaveTimer) {
+        clearTimeout(_essaySaveTimer);
+        _essaySaveTimer = null;
+      }
+      if (typeof clearExamAutosaveState === 'function') {
+        clearExamAutosaveState(false);
+      }
+      STATE.examRunner.participantId = '';
+      STATE.examRunner.isSubmitting = false;
       if (STATE.token) {
         await callBackend('logoutUser', [STATE.token], 'Keluar dari sesi...');
       }
@@ -5608,6 +5635,28 @@
       STATE.examRunner.answers = res.savedAnswers || {};
       STATE.examRunner.currentIndex = 0;
       STATE.examRunner.remainingSeconds = res.remainingSeconds;
+      if (typeof _essaySaveTimer !== 'undefined' && _essaySaveTimer) {
+        clearTimeout(_essaySaveTimer);
+        _essaySaveTimer = null;
+      }
+      clearExamAutosaveState(false);
+      STATE.examRunner.isSubmitting = false;
+      STATE.examRunner.examClosedTriggered = false;
+      try {
+        const rawPending = localStorage.getItem(getExamPendingStorageKey(res.participantId));
+        if (rawPending) {
+          const parsedPending = JSON.parse(rawPending);
+          const validQIds = new Set((STATE.examRunner.questions || []).map(q => q.QuestionID));
+          if (parsedPending && typeof parsedPending === 'object') {
+            Object.keys(parsedPending).forEach(qId => {
+              if (validQIds.has(qId) && parsedPending[qId]) {
+                STATE.examRunner.answers[qId] = parsedPending[qId];
+                queueExamAnswerSave(qId, false);
+              }
+            });
+          }
+        }
+      } catch (e) {}
 
       document.getElementById('studentDashboardView').classList.add('hidden');
       document.getElementById('examRunnerView').classList.remove('hidden');
@@ -5632,6 +5681,10 @@
       applyExamQuestionZoom(window._examZoomPct || 100);
       renderCurrentExamQuestion();
       renderExamNavGrid();
+      updateAutoSaveIndicator();
+      if (Object.keys(STATE.examRunner.pendingSaves || {}).length > 0) {
+        scheduleExamSaveRetry(250);
+      }
     }
 
     function startExamCountdownTimer() {
@@ -5937,37 +5990,268 @@
       triggerAutoSaveAnswer(q.QuestionID);
     }
 
-    async function triggerAutoSaveAnswer(questionId) {
+    let _activeFlushPromise = null;
+
+    function getExamPendingStorageKey(participantId) {
+      return participantId ? `CBT_PRO_PENDING_${participantId}` : '';
+    }
+
+    function persistPendingExamSaves() {
+      const er = STATE.examRunner;
+      if (!er || er.isPreview || !er.participantId) return;
+      const key = getExamPendingStorageKey(er.participantId);
+      try {
+        const pendingIds = Object.keys(er.pendingSaves || {});
+        if (pendingIds.length === 0) {
+          localStorage.removeItem(key);
+          return;
+        }
+        const snapshot = {};
+        pendingIds.forEach(qId => {
+          if (er.answers && er.answers[qId]) {
+            snapshot[qId] = er.answers[qId];
+          }
+        });
+        localStorage.setItem(key, JSON.stringify(snapshot));
+      } catch (e) {}
+    }
+
+    function clearExamAutosaveState(clearStorage = false) {
+      const er = STATE.examRunner;
+      if (!er) return;
+      if (er.retryTimer) {
+        clearTimeout(er.retryTimer);
+        er.retryTimer = null;
+      }
+      if (clearStorage && er.participantId && !er.isPreview) {
+        try { localStorage.removeItem(getExamPendingStorageKey(er.participantId)); } catch (e) {}
+      }
+      er.pendingSaves = {};
+      er.inFlightSaves = {};
+      er.inFlightPromises = {};
+      er.answerRevs = {};
+      er.retryDelayMs = 2000;
+    }
+
+    function updateAutoSaveIndicator() {
       const indicator = document.getElementById('autoSaveIndicator');
+      if (!indicator) return;
       if (STATE.examRunner.isPreview) {
+        indicator.style.background = 'rgba(255,255,255,0.14)';
+        indicator.style.color = '';
         indicator.innerHTML = '<i class="fa-solid fa-eye"></i> Mode Preview Guru (Simulasi Lokal)';
         return;
       }
-      indicator.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan jawaban...';
-      const entry = STATE.examRunner.answers[questionId] || { answer: null, isDoubt: false };
+      const pendingCount = Object.keys(STATE.examRunner.pendingSaves || {}).length;
+      const inFlightCount = Object.keys(STATE.examRunner.inFlightSaves || {}).length;
+      if (pendingCount === 0 && inFlightCount === 0) {
+        indicator.style.background = 'rgba(255,255,255,0.14)';
+        indicator.style.color = '';
+        indicator.innerHTML = '<i class="fa-solid fa-circle-check"></i> Jawaban Tersimpan Otomatis';
+      } else if (inFlightCount > 0) {
+        indicator.style.background = 'rgba(255,255,255,0.14)';
+        indicator.style.color = '';
+        indicator.innerHTML = pendingCount > 1
+          ? `<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan ${pendingCount} jawaban...`
+          : '<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan jawaban...';
+      } else {
+        indicator.style.background = '#fef3c7';
+        indicator.style.color = '#92400e';
+        indicator.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Menunggu koneksi (${pendingCount} blm tersimpan, mencoba ulang...)`;
+      }
+    }
+
+    function scheduleExamSaveRetry(customDelayMs) {
+      const er = STATE.examRunner;
+      if (!er || er.isPreview || !er.participantId || er.examClosedTriggered || !STATE.token) return;
+      if (Object.keys(er.pendingSaves || {}).length === 0) return;
+      if (er.retryTimer) return;
+      const base = (typeof customDelayMs === 'number') ? customDelayMs : (er.retryDelayMs || 2000);
+      const jitter = Math.floor(Math.random() * 500);
+      er.retryTimer = setTimeout(() => {
+        er.retryTimer = null;
+        flushPendingExamAnswers({ fromRetry: true });
+      }, base + jitter);
+    }
+
+    function syncSinglePendingQuestion(questionId) {
+      const er = STATE.examRunner;
+      if (!er || er.isPreview || !er.participantId || !STATE.token || er.examClosedTriggered) {
+        return Promise.resolve(true);
+      }
+      if (er.inFlightPromises && er.inFlightPromises[questionId]) {
+        return er.inFlightPromises[questionId];
+      }
+      if (!er.pendingSaves || !(questionId in er.pendingSaves)) {
+        return Promise.resolve(true);
+      }
+
+      const activePid = er.participantId;
+      const p = (async () => {
+        while (
+          er.participantId === activePid &&
+          er.pendingSaves &&
+          (questionId in er.pendingSaves) &&
+          !er.examClosedTriggered &&
+          !er.isPreview &&
+          STATE.token
+        ) {
+          const targetRev = er.pendingSaves[questionId];
+          const entry = (er.answers && er.answers[questionId]) || { answer: null, isDoubt: false };
+          er.inFlightSaves[questionId] = true;
+          updateAutoSaveIndicator();
+
+          try {
+            const res = await callBackend('saveStudentAnswer', [STATE.token, {
+              participantId: activePid,
+              questionId: questionId,
+              answer: entry.answer,
+              isDoubt: entry.isDoubt
+            }], null, { silentError: true, timeoutMs: 12000 });
+
+            if (er.participantId !== activePid || er.isPreview || !STATE.token) {
+              return false;
+            }
+
+            if (res && res.success) {
+              if (typeof res.remainingSeconds === 'number') {
+                er.remainingSeconds = res.remainingSeconds;
+              }
+              er.retryDelayMs = 2000;
+              if (er.pendingSaves && er.pendingSaves[questionId] === targetRev) {
+                delete er.pendingSaves[questionId];
+                persistPendingExamSaves();
+                break;
+              }
+              continue;
+            }
+
+            if (res && (res.code === 'TIME_EXPIRED' || res.code === 'EXAM_CLOSED')) {
+              if (!er.examClosedTriggered) {
+                er.examClosedTriggered = true;
+                clearExamAutosaveState(true);
+                if (res.code === 'EXAM_CLOSED') {
+                  showToast('Ujian Anda telah dihentikan paksa oleh Pengawas/Admin.', 'warning');
+                }
+                handleAutoTimeoutSubmit();
+              }
+              return false;
+            }
+
+            const errMsg = (res && res.message) ? String(res.message) : '';
+            if (/sesi|login|peserta tidak ditemukan/i.test(errMsg)) {
+              if (er.retryTimer) { clearTimeout(er.retryTimer); er.retryTimer = null; }
+              showToast(errMsg, 'error');
+              return false;
+            }
+
+            throw new Error(errMsg || 'Gagal menyimpan jawaban');
+          } catch (e) {
+            if (er.participantId === activePid) {
+              delete er.inFlightSaves[questionId];
+              updateAutoSaveIndicator();
+              scheduleExamSaveRetry();
+            }
+            return false;
+          }
+        }
+        return true;
+      })();
+
+      if (!er.inFlightPromises) er.inFlightPromises = {};
+      const wrapped = p.finally(() => {
+        if (er.participantId === activePid) {
+          if (er.inFlightPromises && er.inFlightPromises[questionId] === wrapped) {
+            delete er.inFlightPromises[questionId];
+          }
+          delete er.inFlightSaves[questionId];
+          updateAutoSaveIndicator();
+        }
+      });
+      er.inFlightPromises[questionId] = wrapped;
+      return wrapped;
+    }
+
+    async function flushPendingExamAnswers(options = {}) {
+      const er = STATE.examRunner;
+      if (!er || er.isPreview || !er.participantId || !STATE.token || er.examClosedTriggered) {
+        return true;
+      }
+      if (_activeFlushPromise) {
+        return await _activeFlushPromise;
+      }
+      const activePid = er.participantId;
+      _activeFlushPromise = (async () => {
+        if (er.retryTimer) {
+          clearTimeout(er.retryTimer);
+          er.retryTimer = null;
+        }
+        let allSynced = true;
+        for (let pass = 0; pass < 5; pass++) {
+          if (er.participantId !== activePid || er.examClosedTriggered || er.isPreview || !STATE.token) break;
+          const running = Object.values(er.inFlightPromises || {});
+          if (running.length > 0) {
+            const results = await Promise.all(running);
+            if (results.some(ok => !ok)) { allSynced = false; break; }
+          }
+          const qIds = Object.keys(er.pendingSaves || {});
+          if (qIds.length === 0) break;
+          for (let i = 0; i < qIds.length; i++) {
+            if (er.participantId !== activePid || er.examClosedTriggered || er.isPreview || !STATE.token) break;
+            const ok = await syncSinglePendingQuestion(qIds[i]);
+            if (!ok) { allSynced = false; break; }
+          }
+          if (!allSynced || er.examClosedTriggered) break;
+        }
+        const remaining = Object.keys(er.pendingSaves || {}).length;
+        if (remaining > 0 && er.participantId === activePid && !er.examClosedTriggered && !er.isPreview && STATE.token) {
+          if (options.fromRetry) {
+            er.retryDelayMs = Math.min(15000, Math.round((er.retryDelayMs || 2000) * 1.8));
+          }
+          scheduleExamSaveRetry();
+          return false;
+        }
+        return allSynced && remaining === 0;
+      })();
 
       try {
-        const res = await callBackend('saveStudentAnswer', [STATE.token, {
-          participantId: STATE.examRunner.participantId,
-          questionId: questionId,
-          answer: entry.answer,
-          isDoubt: entry.isDoubt
-        }], null);
-
-        if (res && res.success) {
-          if (typeof res.remainingSeconds === 'number') {
-            STATE.examRunner.remainingSeconds = res.remainingSeconds;
-          }
-          indicator.innerHTML = '<i class="fa-solid fa-circle-check"></i> Jawaban Tersimpan Otomatis';
-        } else if (res && (res.code === 'TIME_EXPIRED' || res.code === 'EXAM_CLOSED')) {
-          if (res.code === 'EXAM_CLOSED') {
-            showToast('Ujian Anda telah dihentikan paksa oleh Pengawas/Admin.', 'warning');
-          }
-          handleAutoTimeoutSubmit();
-        }
-      } catch (e) {
-        indicator.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Gagal menyimpan, mencoba ulang...';
+        return await _activeFlushPromise;
+      } finally {
+        _activeFlushPromise = null;
       }
+    }
+
+    function queueExamAnswerSave(questionId, startImmediately = true) {
+      const er = STATE.examRunner;
+      if (!er || er.isPreview) {
+        updateAutoSaveIndicator();
+        return;
+      }
+      if (!er.answerRevs) er.answerRevs = {};
+      if (!er.pendingSaves) er.pendingSaves = {};
+      const nextRev = (er.answerRevs[questionId] || 0) + 1;
+      er.answerRevs[questionId] = nextRev;
+      er.pendingSaves[questionId] = nextRev;
+      persistPendingExamSaves();
+      updateAutoSaveIndicator();
+      if (startImmediately) {
+        syncSinglePendingQuestion(questionId);
+      }
+    }
+
+    async function triggerAutoSaveAnswer(questionId) {
+      queueExamAnswerSave(questionId, true);
+    }
+
+    if (typeof window !== 'undefined' && window.addEventListener && !window._cbtOnlineSyncBound) {
+      window._cbtOnlineSyncBound = true;
+      window.addEventListener('online', () => {
+        const er = STATE.examRunner;
+        if (er && !er.isPreview && er.participantId && Object.keys(er.pendingSaves || {}).length > 0) {
+          er.retryDelayMs = 2000;
+          flushPendingExamAnswers();
+        }
+      });
     }
 
     function confirmFinishExam() {
@@ -5984,6 +6268,12 @@
           return;
         }
       }
+      if (typeof _essaySaveTimer !== 'undefined' && _essaySaveTimer) {
+        clearTimeout(_essaySaveTimer);
+        _essaySaveTimer = null;
+        const curQ = STATE.examRunner.questions && STATE.examRunner.questions[STATE.examRunner.currentIndex];
+        if (curQ) queueExamAnswerSave(curQ.QuestionID, true);
+      }
       const qs = STATE.examRunner.questions;
       let answeredCount = 0;
       let doubtCount = 0;
@@ -5993,6 +6283,7 @@
         if (st.isDoubt) doubtCount++;
       });
       const unanswered = qs.length - answeredCount;
+      const pendingSyncCount = Object.keys(STATE.examRunner.pendingSaves || {}).length;
 
       const body = `
         <div style="font-size:14px; line-height:1.6;">
@@ -6004,6 +6295,7 @@
             <div style="color:var(--warning);">Ditandai Ragu-Ragu: <strong>${doubtCount} Soal</strong></div>
           </div>
           ${unanswered > 0 ? '<p style="color:var(--danger); font-weight:700;">Masih ada soal yang belum Anda jawab. Periksa kembali jika waktu masih tersedia!</p>' : ''}
+          ${pendingSyncCount > 0 ? `<p style="color:#b45309; font-weight:700;">Catatan: ${pendingSyncCount} jawaban belum selesai dikirim ke server dan akan disinkronkan sebelum pengumpulan.</p>` : ''}
         </div>
       `;
       const footer = `
@@ -6014,13 +6306,36 @@
     }
 
     async function handleAutoTimeoutSubmit() {
+      if (STATE.examRunner.isSubmitting) return;
       showToast('Waktu pengerjaan telah habis! Sistem mengumpulkan jawaban Anda secara otomatis.', 'warning');
       await executeSubmitStudentExam(true);
     }
 
     async function executeSubmitStudentExam(isAutoTimeout) {
+      if (STATE.examRunner.isSubmitting) return;
+      STATE.examRunner.isSubmitting = true;
       closeUniversalModal();
       try {
+        if (typeof _essaySaveTimer !== 'undefined' && _essaySaveTimer) {
+          clearTimeout(_essaySaveTimer);
+          _essaySaveTimer = null;
+          const curQ = STATE.examRunner.questions && STATE.examRunner.questions[STATE.examRunner.currentIndex];
+          if (curQ) queueExamAnswerSave(curQ.QuestionID, false);
+        }
+
+        const hasPending = Object.keys(STATE.examRunner.pendingSaves || {}).length > 0 ||
+          Object.keys(STATE.examRunner.inFlightPromises || {}).length > 0;
+        if (hasPending && !STATE.examRunner.examClosedTriggered) {
+          showLoading('Menyinkronkan jawaban yang belum tersimpan...');
+          const syncedAll = await flushPendingExamAnswers();
+          if (!syncedAll && !isAutoTimeout && !STATE.examRunner.examClosedTriggered) {
+            hideLoading();
+            STATE.examRunner.isSubmitting = false;
+            showToast('Sebagian jawaban belum tersimpan ke server karena koneksi terputus. Tunggu status "Jawaban Tersimpan Otomatis" lalu coba kumpulkan lagi.', 'error');
+            return;
+          }
+        }
+
         const res = await callBackend(
           'submitStudentExam',
           [STATE.token, STATE.examRunner.participantId, isAutoTimeout],
@@ -6028,6 +6343,9 @@
         );
 
         if (res && res.success) {
+          clearExamAutosaveState(true);
+          STATE.examRunner.isSubmitting = false;
+          STATE.examRunner.examClosedTriggered = false;
           deactivateExamSecurityV5();
           if (STATE.examRunner.timerInterval) {
             clearInterval(STATE.examRunner.timerInterval);
@@ -6042,9 +6360,11 @@
           }
           loadStudentDashboard();
         } else {
+          STATE.examRunner.isSubmitting = false;
           showToast((res && res.message) ? res.message : 'Gagal mengumpulkan ujian. Silakan coba lagi.', 'error');
         }
       } catch (e) {
+        STATE.examRunner.isSubmitting = false;
         showToast('Koneksi terputus saat mengumpulkan ujian. Jawaban Anda tetap aman, silakan coba lagi.', 'error');
       }
     }
@@ -7719,6 +8039,7 @@
 
       if (_essaySaveTimer) clearTimeout(_essaySaveTimer);
       _essaySaveTimer = setTimeout(() => {
+        _essaySaveTimer = null;
         triggerAutoSaveAnswer(questionId);
       }, 900);
     }
@@ -7727,8 +8048,8 @@
       if (_essaySaveTimer) {
         clearTimeout(_essaySaveTimer);
         _essaySaveTimer = null;
+        triggerAutoSaveAnswer(questionId);
       }
-      triggerAutoSaveAnswer(questionId);
     }
 
     /* --- AKSES SEMUA JAWABAN ESSAY SISWA (GURU) & EKSPOR EXCEL --- */
@@ -8043,7 +8364,14 @@
     }
 
     function exitTeacherExamPreview() {
+      if (typeof _essaySaveTimer !== 'undefined' && _essaySaveTimer) {
+        clearTimeout(_essaySaveTimer);
+        _essaySaveTimer = null;
+      }
+      clearExamAutosaveState(false);
       STATE.examRunner.isPreview = false;
+      STATE.examRunner.participantId = '';
+      STATE.examRunner.isSubmitting = false;
       document.getElementById('examRunnerView').classList.add('hidden');
       document.getElementById('teacherAppView').classList.remove('hidden');
     }
