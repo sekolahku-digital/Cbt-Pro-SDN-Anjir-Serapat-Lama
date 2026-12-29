@@ -2949,13 +2949,13 @@
             args[1].SCHOOL_LOGO = await uploadBase64ToSupabase(args[1].logoBase64, args[1].logoMimeType || 'image/png', 'school_logo_');
             delete args[1].logoBase64; delete args[1].logoMimeType;
           }
-          if (args[1].letterheadBase64) {
-            args[1].SCHOOL_LETTERHEAD_IMAGE = await uploadBase64ToSupabase(args[1].letterheadBase64, args[1].letterheadMimeType || 'image/png', 'school_kop_');
-            delete args[1].letterheadBase64; delete args[1].letterheadMimeType;
-          }
           if (args[1].loginBannerBase64) {
             args[1].LOGIN_BANNER_IMAGE = await uploadBase64ToSupabase(args[1].loginBannerBase64, args[1].loginBannerMimeType || 'image/png', 'login_banner_');
             delete args[1].loginBannerBase64; delete args[1].loginBannerMimeType;
+          }
+          if (args[1].letterheadBase64) {
+            args[1].SCHOOL_LETTERHEAD_IMAGE = await uploadBase64ToSupabase(args[1].letterheadBase64, args[1].letterheadMimeType || 'image/png', 'school_kop_');
+            delete args[1].letterheadBase64; delete args[1].letterheadMimeType;
           }
         }
         if (funcName === 'saveQuestionItem' && args[1]) {
@@ -3325,33 +3325,38 @@
       };
 
       const fileInput = document.getElementById('setLogoFileInput');
-      if (fileInput.files && fileInput.files[0]) {
-        const fileData = await readFileAsBase64(fileInput.files[0]);
-        payload.logoBase64 = fileData.base64;
-        payload.logoMimeType = fileData.mimeType;
-      }
       const lbFileInput = document.getElementById('setLoginBannerFile');
-      if (lbFileInput && lbFileInput.files && lbFileInput.files[0]) {
-        const lbData = await readFileAsBase64(lbFileInput.files[0]);
-        payload.loginBannerBase64 = lbData.base64;
-        payload.loginBannerMimeType = lbData.mimeType;
-      }
       const lhFileInput = document.getElementById('setLetterheadFileInput');
-      if (lhFileInput && lhFileInput.files && lhFileInput.files[0]) {
-        const lhData = await readFileAsBase64(lhFileInput.files[0]);
-        payload.letterheadBase64 = lhData.base64;
-        payload.letterheadMimeType = lhData.mimeType;
+      try {
+        if (fileInput && fileInput.files && fileInput.files[0]) {
+          const fileData = await readFileAsBase64(fileInput.files[0]);
+          payload.logoBase64 = fileData.base64;
+          payload.logoMimeType = fileData.mimeType;
+        }
+        if (lbFileInput && lbFileInput.files && lbFileInput.files[0]) {
+          const lbData = await readFileAsBase64(lbFileInput.files[0]);
+          payload.loginBannerBase64 = lbData.base64;
+          payload.loginBannerMimeType = lbData.mimeType;
+        }
+        if (lhFileInput && lhFileInput.files && lhFileInput.files[0]) {
+          const lhData = await readFileAsBase64(lhFileInput.files[0]);
+          payload.letterheadBase64 = lhData.base64;
+          payload.letterheadMimeType = lhData.mimeType;
+        }
+      } catch (err) {
+        showToast('Gagal membaca file gambar: ' + (err && err.message ? err.message : err), 'error');
+        return;
       }
 
       const res = await callBackend('saveSchoolSettings', [STATE.token, payload], 'Menyimpan identitas sekolah...');
-      if (res.success) {
+      if (res && res.success) {
         STATE.settings = res.settings;
         applySchoolBranding();
         if (fileInput) fileInput.value = '';
-        if (lhFileInput) lhFileInput.value = '';
         if (lbFileInput) lbFileInput.value = '';
+        if (lhFileInput) lhFileInput.value = '';
         showToast(res.message, 'success');
-      } else {
+      } else if (res) {
         showToast(res.message, 'error');
       }
     }
