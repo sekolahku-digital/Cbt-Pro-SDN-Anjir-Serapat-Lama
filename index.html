@@ -1135,7 +1135,7 @@
           <i class="fa-solid fa-list-check"></i> Editor & Daftar Soal
         </button>
         <button class="nav-btn" data-tab="tabWordImport" onclick="switchTeacherTab('tabWordImport')">
-          <i class="fa-solid fa-file-word"></i> Impor Soal Word (.docx)
+          <i class="fa-solid fa-wand-magic-sparkles"></i> Impor Soal Word &amp; AI
         </button>
 
         <div class="nav-section-label">Pelaksanaan & Evaluasi</div>
@@ -1198,7 +1198,7 @@
             </div>
             <div style="display:flex; gap:10px;">
               <button class="btn btn-primary" onclick="switchTeacherTab('tabWordImport')">
-                <i class="fa-solid fa-file-word"></i> Impor Soal Word
+                <i class="fa-solid fa-wand-magic-sparkles"></i> Impor Soal Word &amp; AI
               </button>
               <button class="btn btn-success" onclick="switchTeacherTab('tabExams')">
                 <i class="fa-solid fa-plus"></i> Buat Jadwal Ujian
@@ -1606,7 +1606,7 @@
                 <i class="fa-solid fa-file-export"></i> Ekspor Soal ke Word (.docx)
               </button>
               <button class="btn btn-outline" onclick="switchTeacherTab('tabWordImport')">
-                <i class="fa-solid fa-file-word"></i> Impor dari Word
+                <i class="fa-solid fa-wand-magic-sparkles"></i> Impor Word / AI
               </button>
               <button class="btn btn-primary" onclick="openQuestionModal()">
                 <i class="fa-solid fa-plus"></i> Tambah Soal Baru
@@ -1669,12 +1669,12 @@
           </div>
         </section>
 
-        <!-- ==================== TAB 9: IMPOR SOAL DARI MICROSOFT WORD (.DOCX) ==================== -->
+        <!-- ==================== TAB 9: IMPOR SOAL WORD & AI (PDF / DOCX) ==================== -->
         <section id="tabWordImport" class="teacher-tab hidden">
           <div class="page-header">
             <div class="page-title">
-              <h1>Impor Soal dari Microsoft Word (.docx) Beserta Gambar</h1>
-              <p>Ekstraksi otomatis teks soal, pilihan jawaban, kunci, pembahasan, dan gambar langsung ke Supabase Storage.</p>
+              <h1>Impor Soal Word &amp; AI (PDF / Word Bebas)</h1>
+              <p>Gunakan AI untuk merapikan soal dari PDF/Word atau membuat soal baru dari materi, maupun impor langsung dengan Template Word (.docx).</p>
             </div>
             <button class="btn btn-primary" onclick="handleDownloadWordTemplate()">
               <i class="fa-solid fa-download"></i> Download Template Resmi Word (.docx)
@@ -1682,28 +1682,99 @@
           </div>
 
           <div class="card">
-            <div class="card-header">
-              <div class="card-title"><i class="fa-solid fa-cloud-arrow-up" style="color:var(--primary);"></i> Langkah 1: Pilih Bank Soal & Unggah Dokumen Word (.docx)</div>
-            </div>
-            <div class="form-grid">
-              <div class="form-group">
-                <label>Pilih Bank Soal Tujuan Impor *</label>
-                <select id="wordImportBankSelect" class="form-control" required>
-                  <option value="">-- Pilih Bank Soal Tujuan --</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label>Pilih File Microsoft Word (.docx) *</label>
-                <input type="file" id="wordFileInput" class="form-control" accept=".docx" required>
+            <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+              <div class="card-title"><i class="fa-solid fa-cloud-arrow-up" style="color:var(--primary);"></i> Langkah 1: Pilih Bank Soal &amp; Metode Impor</div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" id="btnImportModeAi" class="btn btn-primary btn-sm" onclick="switchWordImportMode('AI')">
+                  <i class="fa-solid fa-wand-magic-sparkles"></i> Mode AI (PDF / Word Bebas)
+                </button>
+                <button type="button" id="btnImportModeTemplate" class="btn btn-outline btn-sm" onclick="switchWordImportMode('TEMPLATE')">
+                  <i class="fa-solid fa-file-word"></i> Template Word (.docx) Standar
+                </button>
               </div>
             </div>
-            <div style="display:flex; align-items:center; gap:12px; margin-top:8px;">
-              <button class="btn btn-primary" onclick="handleParseWordDocument()">
-                <i class="fa-solid fa-magnifying-glass"></i> Baca & Validasi Dokumen Word
-              </button>
-              <span style="font-size:12.5px; color:var(--text-muted);">
-                * Gambar di dalam dokumen Word akan otomatis diekstrak ke Supabase Storage dan ditampilkan pada tabel preview di bawah.
-              </span>
+
+            <div class="form-group">
+              <label>Pilih Bank Soal Tujuan Impor *</label>
+              <select id="wordImportBankSelect" class="form-control" required>
+                <option value="">-- Pilih Bank Soal Tujuan --</option>
+              </select>
+            </div>
+
+            <!-- PANEL MODE AI (PDF & WORD BEBAS) -->
+            <div id="importPanelAi" class="settings-group-box" style="margin-bottom:0;">
+              <div class="settings-group-title"><i class="fa-solid fa-robot"></i> Konversi atau Generate Soal Otomatis dengan AI (Gemini)</div>
+              <div class="form-grid">
+                <div class="form-group">
+                  <label>Mode Pemrosesan AI *</label>
+                  <select id="aiModeSelect" class="form-control" onchange="handleAiModeChange()">
+                    <option value="PARSE">Rapikan / Konversi Soal dari Dokumen (PDF / Word)</option>
+                    <option value="GENERATE">Buat Soal Baru Otomatis dari Materi (PDF / Word)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Unggah File Soal / Materi (.pdf atau .docx)</label>
+                  <input type="file" id="aiSourceFileInput" class="form-control" accept=".pdf,.docx">
+                  <small style="color:var(--text-muted);">PDF maks. 10 MB (mendukung PDF scan &amp; rumus). Gambar di dalam .docx otomatis diunggah.</small>
+                </div>
+                <div class="form-group">
+                  <label>Target Jenis Soal</label>
+                  <select id="aiQuestionTypeSelect" class="form-control">
+                    <option value="AUTO">Otomatis / Campuran Sesuai Dokumen</option>
+                    <option value="PG">Pilihan Ganda (PG)</option>
+                    <option value="PGK">Pilihan Ganda Kompleks (PGK)</option>
+                    <option value="MENJODOHKAN">Menjodohkan</option>
+                    <option value="BENAR_SALAH">Benar / Salah</option>
+                    <option value="ESSAY">Essay / Uraian</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Tingkat Kesulitan</label>
+                  <select id="aiDifficultySelect" class="form-control">
+                    <option value="AUTO">Otomatis / Proporsional</option>
+                    <option value="Mudah">Mudah</option>
+                    <option value="Sedang">Sedang</option>
+                    <option value="Sulit">Sulit</option>
+                  </select>
+                </div>
+                <div id="aiQuestionCountGroup" class="form-group hidden">
+                  <label>Jumlah Soal yang Dibuat (1–35)</label>
+                  <input type="number" id="aiQuestionCountInput" class="form-control" value="10" min="1" max="35">
+                </div>
+                <div class="form-group">
+                  <label>Catatan / Instruksi Tambahan untuk AI (Opsional)</label>
+                  <input type="text" id="aiExtraPromptInput" class="form-control" placeholder="Misal: Fokus kelas 5 SD, gunakan bahasa sederhana, kunci di halaman akhir">
+                </div>
+              </div>
+              <div class="form-group" style="margin-bottom:12px;">
+                <label>Atau Tempel Teks Soal / Materi Langsung (Opsional jika tidak unggah file)</label>
+                <textarea id="aiRawTextInput" class="form-control" rows="3" placeholder="Tempel teks soal berantakan atau ringkasan materi di sini..."></textarea>
+              </div>
+              <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" onclick="handleAiImportOrGenerate()">
+                  <i class="fa-solid fa-wand-magic-sparkles"></i> Proses dengan AI &amp; Tampilkan Preview
+                </button>
+                <span style="font-size:12.5px; color:var(--text-muted);">
+                  * Hasil AI selalu masuk ke tabel <strong>Preview &amp; Validasi</strong> terlebih dahulu agar bisa dicek/diedit sebelum disimpan. Pastikan secret <code>GEMINI_API_KEY</code> sudah diisi di Supabase Edge Functions.
+                </span>
+              </div>
+            </div>
+
+            <!-- PANEL MODE TEMPLATE WORD STANDAR -->
+            <div id="importPanelTemplate" class="settings-group-box hidden" style="margin-bottom:0;">
+              <div class="settings-group-title"><i class="fa-solid fa-file-word"></i> Impor Dokumen Template Resmi Word (.docx)</div>
+              <div class="form-group">
+                <label>Pilih File Microsoft Word (.docx) Sesuai Template *</label>
+                <input type="file" id="wordFileInput" class="form-control" accept=".docx">
+              </div>
+              <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:8px;">
+                <button type="button" class="btn btn-primary" onclick="handleParseWordDocument()">
+                  <i class="fa-solid fa-magnifying-glass"></i> Baca &amp; Validasi Dokumen Word
+                </button>
+                <span style="font-size:12.5px; color:var(--text-muted);">
+                  * Tanpa kuota AI. Gambar di dalam dokumen Word akan otomatis diekstrak ke Supabase Storage dan ditampilkan pada tabel preview di bawah.
+                </span>
+              </div>
             </div>
           </div>
 
@@ -2927,6 +2998,135 @@
         return item;
       });
       return { success: true, totalRead: questions.length, validCount: questions.filter(q => q.isValid).length, invalidCount: questions.filter(q => !q.isValid).length, questions };
+    }
+
+    function extractWordParagraphForAi(pNode, relMap) {
+      let text = '';
+      const images = [];
+      function walkInline(node) {
+        if (!node) return;
+        const ln = node.localName;
+        if (ln === 'del' || ln === 'moveFrom') return;
+        if (ln === 'oMath' || ln === 'oMathPara') {
+          const ltx = oMathNodeToLatexClient(node).trim();
+          if (ltx) text += ` \\(${ltx}\\) `;
+          return;
+        }
+        if (ln === 't') {
+          text += node.textContent || '';
+          return;
+        }
+        if (ln === 'tab') {
+          text += '\t';
+          return;
+        }
+        if (ln === 'br' || ln === 'cr') {
+          text += '\n';
+          return;
+        }
+        if (ln === 'blip') {
+          const rid = node.getAttribute('r:embed') || node.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed');
+          if (rid && relMap[rid]) images.push(relMap[rid]);
+          return;
+        }
+        if (node.childNodes) {
+          for (const ch of node.childNodes) walkInline(ch);
+        }
+      }
+      walkInline(pNode);
+      const markers = images.map(u => `[GAMBAR: ${u}]`).join(' ');
+      return [text.trim(), markers].filter(Boolean).join(' ').trim();
+    }
+
+    async function extractWordForAiClient(base64Data) {
+      const clean = String(base64Data || '').replace(/^data:.*;base64,/, '');
+      const zip = await JSZip.loadAsync(clean, { base64: true });
+      const parser = new DOMParser();
+
+      const relMap = {};
+      const relsFile = zip.file('word/_rels/document.xml.rels');
+      if (relsFile) {
+        const relsDom = parser.parseFromString(await relsFile.async('string'), 'application/xml');
+        const rels = Array.from(relsDom.getElementsByTagName('Relationship'));
+        for (const rel of rels) {
+          const id = rel.getAttribute('Id');
+          const target = rel.getAttribute('Target') || '';
+          if (target.toLowerCase().includes('media/')) {
+            const cleanTarget = target.replace(/^\/+/, '').replace(/^word\//i, '');
+            const mFile = zip.file('word/' + cleanTarget) || zip.file(target.replace(/^\/+/, ''));
+            if (mFile) {
+              const bytes = await mFile.async('uint8array');
+              const lo = target.toLowerCase();
+              const mime = lo.endsWith('.png') ? 'image/png' : (lo.endsWith('.gif') ? 'image/gif' : (lo.endsWith('.webp') ? 'image/webp' : 'image/jpeg'));
+              relMap[id] = await uploadBinaryToSupabase(bytes, mime, 'word_img_');
+            }
+          }
+        }
+      }
+
+      const docFile = zip.file('word/document.xml');
+      if (!docFile) throw new Error('Struktur word/document.xml tidak ditemukan di dalam file .docx.');
+      const dom = parser.parseFromString(await docFile.async('string'), 'application/xml');
+      const bodyEl = dom.getElementsByTagNameNS('*', 'body')[0] || dom.documentElement;
+
+      const lines = [];
+      function walkBlock(node) {
+        if (!node || !node.localName) return;
+        if (node.localName === 'p') {
+          const ln = extractWordParagraphForAi(node, relMap);
+          if (ln) lines.push(ln);
+        } else if (node.localName === 'tbl') {
+          const rows = [];
+          for (const tr of node.childNodes) {
+            if (tr.localName !== 'tr') continue;
+            const cells = [];
+            for (const tc of tr.childNodes) {
+              if (tc.localName !== 'tc') continue;
+              const cellParts = [];
+              for (const c of tc.childNodes) {
+                if (c.localName === 'p') {
+                  const pTxt = extractWordParagraphForAi(c, relMap);
+                  if (pTxt) cellParts.push(pTxt);
+                }
+              }
+              cells.push(cellParts.join(' / '));
+            }
+            if (cells.some(Boolean)) rows.push(cells.join(' | '));
+          }
+          if (rows.length > 0) lines.push(rows.join('\n'));
+        } else if (node.childNodes) {
+          for (const ch of node.childNodes) walkBlock(ch);
+        }
+      }
+      for (const ch of bodyEl.childNodes) walkBlock(ch);
+
+      return {
+        text: lines.join('\n').trim(),
+        imageCount: Object.keys(relMap).length
+      };
+    }
+
+    async function callAiQuestionParser(payload) {
+      const cfg = getSupabaseConfig();
+      const headers = {
+        'Content-Type': 'application/json',
+        'apikey': cfg.key
+      };
+      if (cfg.key.startsWith('eyJ')) {
+        headers['Authorization'] = `Bearer ${cfg.key}`;
+      }
+      const resp = await fetch(`${cfg.url}/functions/v1/ai-question-parser`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload)
+      });
+      const rawText = await resp.text();
+      let data = null;
+      try { data = JSON.parse(rawText); } catch (e) {}
+      if (!resp.ok && (!data || data.success !== false)) {
+        throw new Error(`HTTP ${resp.status}: ${rawText.substring(0, 200)}`);
+      }
+      return data || { success: false, message: 'Respons AI tidak valid.' };
     }
 
     async function callBackend(funcName, args = [], loadingMsg = 'Memuat data...', options = {}) {
@@ -4505,6 +4705,147 @@
       }
     }
 
+    function switchWordImportMode(mode) {
+      const isAi = (mode !== 'TEMPLATE');
+      const aiPanel = document.getElementById('importPanelAi');
+      const tplPanel = document.getElementById('importPanelTemplate');
+      const btnAi = document.getElementById('btnImportModeAi');
+      const btnTpl = document.getElementById('btnImportModeTemplate');
+      if (aiPanel) aiPanel.classList.toggle('hidden', !isAi);
+      if (tplPanel) tplPanel.classList.toggle('hidden', isAi);
+      if (btnAi) {
+        btnAi.classList.toggle('btn-primary', isAi);
+        btnAi.classList.toggle('btn-outline', !isAi);
+      }
+      if (btnTpl) {
+        btnTpl.classList.toggle('btn-primary', !isAi);
+        btnTpl.classList.toggle('btn-outline', isAi);
+      }
+    }
+
+    function handleAiModeChange() {
+      const modeEl = document.getElementById('aiModeSelect');
+      const countGroup = document.getElementById('aiQuestionCountGroup');
+      if (modeEl && countGroup) {
+        countGroup.classList.toggle('hidden', modeEl.value !== 'GENERATE');
+      }
+    }
+
+    async function handleAiImportOrGenerate() {
+      const bankId = document.getElementById('wordImportBankSelect').value;
+      if (!bankId) {
+        showToast('Pilih Bank Soal tujuan terlebih dahulu.', 'warning');
+        return;
+      }
+
+      const fileInput = document.getElementById('aiSourceFileInput');
+      const rawTextEl = document.getElementById('aiRawTextInput');
+      const file = (fileInput && fileInput.files && fileInput.files[0]) ? fileInput.files[0] : null;
+      const pastedText = rawTextEl ? rawTextEl.value.trim() : '';
+
+      if (!file && !pastedText) {
+        showToast('Unggah file PDF / Word (.docx) atau tempel teks soal/materi terlebih dahulu.', 'warning');
+        return;
+      }
+
+      const mode = document.getElementById('aiModeSelect') ? document.getElementById('aiModeSelect').value : 'PARSE';
+      const questionTypePreference = document.getElementById('aiQuestionTypeSelect') ? document.getElementById('aiQuestionTypeSelect').value : 'AUTO';
+      const difficultyPreference = document.getElementById('aiDifficultySelect') ? document.getElementById('aiDifficultySelect').value : 'AUTO';
+      const questionCount = parseInt((document.getElementById('aiQuestionCountInput') && document.getElementById('aiQuestionCountInput').value) || '10', 10) || 10;
+      const extraPrompt = document.getElementById('aiExtraPromptInput') ? document.getElementById('aiExtraPromptInput').value.trim() : '';
+
+      let payload = {
+        token: STATE.token,
+        mode,
+        questionTypePreference,
+        difficultyPreference,
+        questionCount,
+        extraPrompt,
+        fileName: file ? file.name : 'teks_tempel.txt',
+        fileType: 'text',
+        extractedText: pastedText
+      };
+
+      try {
+        if (file) {
+          const lowerName = String(file.name || '').toLowerCase();
+          if (lowerName.endsWith('.doc') && !lowerName.endsWith('.docx')) {
+            showToast('Format Word lama (.doc) belum didukung langsung. Simpan ulang sebagai .docx atau .pdf terlebih dahulu.', 'warning');
+            return;
+          }
+          if (lowerName.endsWith('.pdf') || file.type === 'application/pdf') {
+            if (file.size > 10 * 1024 * 1024) {
+              showToast('Ukuran PDF maksimal 10 MB agar pemrosesan AI stabil.', 'warning');
+              return;
+            }
+            showLoading('Membaca file PDF & memproses soal dengan AI Gemini...');
+            const pdfData = await readFileAsBase64(file);
+            payload.fileType = 'pdf';
+            payload.pdfBase64 = pdfData.base64;
+            payload.extractedText = '';
+          } else if (lowerName.endsWith('.docx')) {
+            showLoading('Mengekstrak teks & gambar dari dokumen Word (.docx)...');
+            const docData = await readFileAsBase64(file);
+            const extracted = await extractWordForAiClient(docData.base64);
+            const combined = [extracted.text, pastedText].filter(Boolean).join('\n\n');
+            if (!combined) {
+              hideLoading();
+              showToast('Dokumen Word tampak kosong atau tidak berisi teks yang dapat dibaca.', 'warning');
+              return;
+            }
+            payload.fileType = 'docx';
+            payload.extractedText = combined;
+            showLoading('AI Gemini sedang menyusun soal ke format CBT...');
+          } else {
+            showToast('Format file harus .pdf atau .docx.', 'warning');
+            return;
+          }
+        } else {
+          showLoading('AI Gemini sedang menyusun soal ke format CBT...');
+        }
+
+        const res = await callAiQuestionParser(payload);
+        hideLoading();
+
+        if (!res || !res.success) {
+          if (res && res.code === 'MISSING_GEMINI_KEY') {
+            openUniversalModal(
+              'API Key Gemini Belum Diatur',
+              `<div style="font-size:13.5px; line-height:1.65;">
+                <p>Agar fitur AI bisa membaca PDF/Word secara otomatis dan aman, simpan API Key Gemini ke <strong>Supabase Secrets</strong>:</p>
+                <ol style="padding-left:20px; margin-top:8px;">
+                  <li>Buat API Key gratis di <a href="https://aistudio.google.com/" target="_blank" rel="noopener">Google AI Studio</a>.</li>
+                  <li>Buka Dashboard Supabase proyek Anda &rarr; menu <strong>Edge Functions</strong> &rarr; <strong>Secrets</strong>.</li>
+                  <li>Tambahkan secret baru dengan Name: <code>GEMINI_API_KEY</code> dan Value: API Key Anda, lalu klik <strong>Save</strong>.</li>
+                </ol>
+                <p style="margin-top:10px; color:var(--text-muted);">Setelah disimpan, Anda bisa langsung klik tombol Proses AI lagi tanpa perlu mengubah kode.</p>
+              </div>`,
+              `<button class="btn btn-primary" onclick="closeUniversalModal()">Mengerti</button>`
+            );
+            return;
+          }
+          showToast((res && res.message) ? res.message : 'AI gagal memproses dokumen.', 'error');
+          return;
+        }
+
+        STATE.wordPreviewList = res.questions || [];
+        renderWordPreviewTable();
+        const previewCard = document.getElementById('wordPreviewCard');
+        if (previewCard) {
+          previewCard.classList.remove('hidden');
+          previewCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        if (STATE.wordPreviewList.length === 0) {
+          showToast('AI tidak menemukan soal pada dokumen tersebut. Coba perjelas dokumen atau catatan instruksi.', 'warning');
+        } else {
+          showToast(`AI selesai: ${res.totalRead} soal terbaca (${res.validCount} siap simpan). Periksa preview sebelum menyimpan!`, 'success');
+        }
+      } catch (err) {
+        hideLoading();
+        showToast('Gagal memproses dokumen dengan AI: ' + (err && err.message ? err.message : err), 'error');
+      }
+    }
+
     async function handleParseWordDocument() {
       const bankId = document.getElementById('wordImportBankSelect').value;
       const fileInput = document.getElementById('wordFileInput');
@@ -4610,7 +4951,12 @@
     function clearWordPreview() {
       STATE.wordPreviewList = [];
       document.getElementById('wordPreviewCard').classList.add('hidden');
-      document.getElementById('wordFileInput').value = '';
+      const wf = document.getElementById('wordFileInput');
+      if (wf) wf.value = '';
+      const af = document.getElementById('aiSourceFileInput');
+      if (af) af.value = '';
+      const ar = document.getElementById('aiRawTextInput');
+      if (ar) ar.value = '';
     }
 
     function openFixWordPreviewModal(idx) {
